@@ -15,9 +15,16 @@ The three repositories belong together:
   video, `SDL_GL_SwapBuffers` -> `amesa_swap_buffers`).
 
 The owner cross-compiles with gcc 13 from Eclipse CDT. There is no Makefile.
-The compiler flags are presumably the ones listed in NovaMesa's `CLAUDE.md`
-(`-O2 -m68060 -noixemul -fno-strict-aliasing ...`); that has not been
-confirmed for this project.
+The compiler flags are the ones listed in NovaMesa's `CLAUDE.md`
+(`-O2 -DNDEBUG -m68060 -noixemul -fno-strict-aliasing ...`). **That is a
+software float build** (the Amiga gcc leaves the FPU off for `-m68060`) and
+stays one, the owner's decision: every float operation is a function call.
+
+The owner's PiStorm ran FitzQuake at about 10 fps at 320x240 in December 2026,
+where the model below said 28 to 44: it had modelled FPU code. NovaMesa's
+eighth to tenth rounds dealt with the float calls. **Only trust the model with
+`SOFTFLOAT=1`** (see the harness, below); the instruction counts in this file
+are x86 or FPU code and say nothing about float work.
 
 ## Ground rules
 
@@ -332,6 +339,25 @@ Still open, noticed while doing this:
   to find out. If so, use `timer.device` (`ReadEClock` or `GetSysTime`), which
   SDL already has open.
 
+## Software float: what the engine itself costs
+
+With NovaMesa's float work gone (its tenth round), FitzQuake makes over half of
+the 48,000 float calls left in a frame, about 2 to 3 ms of 38 in the model.
+Done, both exact (`r_alias.c`): model vertices go through a table of 256
+floats instead of 10,000 conversions a frame, and white light is worked out
+for one channel instead of three.
+
+Left: `R_CullBox` 12,300 calls a frame (it is called per surface, by
+`R_CullSurfaces`), `RecursiveLightPoint` 6,600, `R_SetupAliasLighting` 4,000.
+
+**What AmiQuake's speed-ups are worth here.** Most are in its own software
+renderer, which NovaMesa stands in for. Its test for whether a dynamic light
+reaches a surface is in FitzQuake's `R_MarkLights` already. "Rebuild only what
+changed" could apply to `R_UploadLightmap`, which uploads the whole width of a
+lightmap block though the changed rectangle is known: about 2% of a frame while
+lights move. `cl_enemy_dlights` (no light from monsters' shots) would save more
+in a fight but changes the look; the owner's call.
+
 ## Settings that trade appearance for speed
 
 For the owner to decide; none is applied.
@@ -482,6 +508,15 @@ by the Amiga build.
   on the command line works too since bug fix 1.)
 - It is a little-endian x86 build. It says nothing about big-endian
   correctness; NovaMesa's own m68k/qemu benchmark covers that for the library.
+- **Software float build, what the owner runs** (needs the m68k cross compiler):
+
+      SOFTFLOAT=1 TAG=soft ./build.sh
+      MODEL=1 BIN=out/fq_soft MODELFROM=60 QUITFRAMES=63 ./run.sh "timedemo demo1"
+
+  `softfloat/` has the float routines an Amiga program links, and wrappers for
+  glibc's hard float maths functions. `SOFTFLOAT=libnix` leaves out NovaMesa's
+  `softfloat.c`, which is how builds were before it. It draws what the FPU build
+  draws. NovaMesa's `test/emu68model/callers.py` lists who calls the routines.
 - **68k build under the Emu68 model.** With the m68k cross compiler
   (`gcc-13-m68k-linux-gnu`; see NovaMesa's `test/emu68model/README.md` for
   installing it next to `gcc-multilib`):

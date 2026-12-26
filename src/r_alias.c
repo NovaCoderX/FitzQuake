@@ -53,6 +53,10 @@ float *shadedots = r_avertexnormal_dots[0];
 //        their strips and fans.
 static byte	r_aliasvertcolor[NUMVERTEXNORMALS][3];
 
+//NOVA -- the 256 values a model's vertex coordinates have, as floats.  In a
+// software float build each conversion is a call, 10000 of them a frame.
+static float	r_bytefloat[256];
+
 /*
 =============
 GL_DrawAliasShadow -- johnfitz -- moved some code here from other places
@@ -161,6 +165,10 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, int posenum)
 			    (r_fullbright_cheatsafe || r_lightmap_cheatsafe) ? ALIASLIGHT_WHITE :
 			    ALIASLIGHT_LIT;
 
+	if (!r_bytefloat[1])
+		for (count = 0; count < 256; count++)
+			r_bytefloat[count] = count;
+
 	verts = (trivertx_t *)((byte *)paliashdr + paliashdr->posedata);
 	verts += posenum * paliashdr->poseverts;
 	commands = (int *)((byte *)paliashdr + paliashdr->commands);
@@ -212,7 +220,8 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, int posenum)
 			}
 			//johnfitz
 
-			glVertex3f (verts->v[0], verts->v[1], verts->v[2]);
+			//NOVA -- see r_bytefloat
+			glVertex3f (r_bytefloat[verts->v[0]], r_bytefloat[verts->v[1]], r_bytefloat[verts->v[2]]);
 			verts++;
 		} while (--count);
 
@@ -328,13 +337,22 @@ void R_SetupAliasLighting (entity_t	*e)
 		float	cg = lightcolor[1] * 255.0f;
 		float	cb = lightcolor[2] * 255.0f;
 
+		//NOVA -- white light, which is all there is without .lit files, needs one
+		// channel worked out, not three
+		qboolean	white = (cr == cg && cr == cb);
+
 		for (i = 0; i < NUMVERTEXNORMALS; i++)
 		{
 			float d = shadedots[i];
 
 			r = (int)(d * cr);
-			g = (int)(d * cg);
-			b = (int)(d * cb);
+			if (white)
+				g = b = r;
+			else
+			{
+				g = (int)(d * cg);
+				b = (int)(d * cb);
+			}
 
 			r_aliasvertcolor[i][0] = (byte) CLAMP(0, r, 255);
 			r_aliasvertcolor[i][1] = (byte) CLAMP(0, g, 255);
