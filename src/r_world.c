@@ -181,23 +181,14 @@ R_BackFaceCull -- johnfitz -- returns true if the surface is facing away from vi
 */
 qboolean R_BackFaceCull (msurface_t *surf)
 {
+	const mplane_t	*plane = surf->plane;
 	double dot;
 
-	switch (surf->plane->type)
-	{
-	case PLANE_X:
-		dot = r_refdef.vieworg[0] - surf->plane->dist;
-		break;
-	case PLANE_Y:
-		dot = r_refdef.vieworg[1] - surf->plane->dist;
-		break;
-	case PLANE_Z:
-		dot = r_refdef.vieworg[2] - surf->plane->dist;
-		break;
-	default:
-		dot = DotProduct (r_refdef.vieworg, surf->plane->normal) - surf->plane->dist;
-		break;
-	}
+	//NOVA -- PLANE_X, _Y and _Z are 0, 1 and 2
+	if (plane->type < 3)
+		dot = r_refdef.vieworg[plane->type] - plane->dist;
+	else
+		dot = DotProduct (r_refdef.vieworg, plane->normal) - plane->dist;
 
 	if ((dot < 0) ^ !!(surf->flags & SURF_PLANEBACK))
 		return true;
@@ -223,7 +214,8 @@ void R_CullSurfaces (void)
 	{
 		if (s->visframe == r_visframecount)
 		{
-			if (R_CullBox(s->mins, s->maxs) || R_BackFaceCull (s))
+			//NOVA -- the cheaper test, which gets rid of half of them, first
+			if (R_BackFaceCull (s) || R_CullBox(s->mins, s->maxs))
 				s->culled = true;
 			else
 			{
@@ -248,7 +240,7 @@ void R_BuildLightmapChains (void)
 
 	s = &cl.worldmodel->surfaces[cl.worldmodel->firstmodelsurface];
 	for (i=0 ; i<cl.worldmodel->nummodelsurfaces ; i++, s++)
-		if (s->visframe == r_visframecount && !R_CullBox(s->mins, s->maxs) && !R_BackFaceCull (s))
+		if (s->visframe == r_visframecount && !R_BackFaceCull (s) && !R_CullBox(s->mins, s->maxs))
 			R_RenderDynamicLightmaps (s);
 }
 

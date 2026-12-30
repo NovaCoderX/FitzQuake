@@ -870,23 +870,29 @@ COM_FileBase
 */
 void COM_FileBase (char *in, char *out)
 {
-	char *s, *s2;
+	//NOVA -- the start of the name is looked for within the string.  It used to
+	// go on in front of it until there was a '/' or a 0, and for "progs.dat"
+	// that could be the text of an error message, which then overflowed "out".
+	char	*s, *s2;
+	int		len;
 
 	s = in + strlen(in) - 1;
 
 	while (s != in && *s != '.')
 		s--;
 
-	for (s2 = s ; *s2 && *s2 != '/' ; s2--)
+	for (s2 = s ; s2 != in && s2[-1] != '/' ; s2--)
 	;
 
-	if (s-s2 < 2)
+	len = s - s2;
+	if (len < 1)
 		strcpy (out,"?model?");
 	else
 	{
-		s--;
-		strncpy (out,s2+1, s-s2);
-		out[s-s2] = 0;
+		if (len > 31)
+			len = 31;	// callers have 32 characters
+		memcpy (out, s2, len);
+		out[len] = 0;
 	}
 }
 

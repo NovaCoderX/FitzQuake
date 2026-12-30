@@ -939,6 +939,47 @@ void R_AddDynamicLights (msurface_t *surf)
 		cgreen = cl_dlights[lnum].color[1] * 256.0f;
 		cblue = cl_dlights[lnum].color[2] * 256.0f;
 		//johnfitz
+		//NOVA -- a white light, which is what they all are without a mod's help,
+		// adds the same to all three channels, and no float is needed for each
+		// luxel.  The results are the ones of the loop below.
+		if (cred == 256.0f && cgreen == 256.0f && cblue == 256.0f)
+		{
+			const int	bright = (int) (rad * 256.0f);
+			const int	reach = (int) ceil (minlight);	// dist < minlight, for whole numbers
+			const int	s0 = (int) floor (local[0]), t0 = (int) floor (local[1]);
+			const int	swhole = (s0 == local[0]), twhole = (t0 == local[1]);
+
+			for (t = 0 ; t<tmax ; t++)
+			{
+				// the absolute value of local[1] - t*16, rounded down
+				td = t0 - t*16;
+				if (td < 0)
+					td = ~td + twhole;
+				for (s=0, i=s0 ; s<smax ; s++, i-=16)
+				{
+					const int	sign = i >> 31;
+					int			more, less, d;
+
+					sd = (i ^ sign) + (swhole & sign);
+					// the larger one and half of the smaller one
+					d = sd - td;
+					more = sd - (d & (d >> 31));
+					less = td + (d & (d >> 31));
+					d = more + (less >> 1);
+					if (d < reach)
+					{
+						const int	add = bright - (d << 8);
+
+						bl[0] += add;
+						bl[1] += add;
+						bl[2] += add;
+					}
+					bl += 3;
+				}
+			}
+			continue;
+		}
+
 		for (t = 0 ; t<tmax ; t++)
 		{
 			td = local[1] - t*16;
@@ -1036,25 +1077,18 @@ void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 	switch (gl_lightmap_format)
 	{
 	case GL_RGB:
-		stride -= smax * 3;
-		bl = blocklights;
-		for (i=0 ; i<tmax ; i++, dest += stride)
+		//NOVA -- gl_overbright looked at once, and no branch to clamp to 255
 		{
-			for (j=0 ; j<smax ; j++)
-			{
-				if (gl_overbright.value)
+			const int	shift = gl_overbright.value ? 8 : 7;
+
+			stride -= smax * 3;
+			bl = blocklights;
+			for (i=0 ; i<tmax ; i++, dest += stride)
+				for (j=smax*3 ; j ; j--)
 				{
-					t = *bl++ >> 8;if (t > 255) t = 255;*dest++ = t;
-					t = *bl++ >> 8;if (t > 255) t = 255;*dest++ = t;
-					t = *bl++ >> 8;if (t > 255) t = 255;*dest++ = t;
+					t = *bl++ >> shift;
+					*dest++ = t | ((255 - t) >> 31);
 				}
-				else
-				{
-					t = *bl++ >> 7;if (t > 255) t = 255;*dest++ = t;
-					t = *bl++ >> 7;if (t > 255) t = 255;*dest++ = t;
-					t = *bl++ >> 7;if (t > 255) t = 255;*dest++ = t;
-				}
-			}
 		}
 		break;
 	default:

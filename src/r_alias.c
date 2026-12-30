@@ -427,9 +427,12 @@ void R_SetupAliasLighting (entity_t	*e)
 				b = (int)(d * cb);
 			}
 
-			r_aliasvertcolor[i][0] = (byte) CLAMP(0, r, 255);
-			r_aliasvertcolor[i][1] = (byte) CLAMP(0, g, 255);
-			r_aliasvertcolor[i][2] = (byte) CLAMP(0, b, 255);
+			//NOVA -- clamped without branches; none is negative, but it might be
+			#define BYTECLAMP(x)	(((x) & ~((x) >> 31)) | ((255 - (x)) >> 31))
+			r_aliasvertcolor[i][0] = (byte) BYTECLAMP(r);
+			r_aliasvertcolor[i][1] = (byte) BYTECLAMP(g);
+			r_aliasvertcolor[i][2] = (byte) BYTECLAMP(b);
+			#undef BYTECLAMP
 			r_aliasvertcolor[i][3] = 255;
 		}
 	}
