@@ -51,10 +51,11 @@ float *shadedots = r_avertexnormal_dots[0];
 //        Saves three float multiplies and a float->chan conversion on every
 //        vertex emission, and models emit each vertex several times across
 //        their strips and fans.
-static byte	r_aliasvertcolor[NUMVERTEXNORMALS][3];
+//        Four bytes, so that they can be copied into a colour array as one int.
+static byte	r_aliasvertcolor[NUMVERTEXNORMALS][4] __attribute__((aligned(4)));
 
-//NOVA -- the 256 values a model's vertex coordinates have, as floats.  In a
-// software float build each conversion is a call, 10000 of them a frame.
+//NOVA -- the 256 values a model's vertex coordinates have, as floats.  Copied as
+// ints, so a vertex does not go through the FPU.
 static float	r_bytefloat[256];
 
 /*
@@ -147,6 +148,70 @@ void GL_DrawAliasShadow (aliashdr_t *paliashdr, int posenum)
 
 /*
 =============
+GL_DrawAliasFrame_Arrays -- NOVA
+
+The lit case of GL_DrawAliasFrame in one call instead of three or four per
+vertex.  Draws the same triangles in the same order.  Each vertex is there once,
+not once for each strip it is in, and its colour stays the four bytes it is,
+where glColor3ubv makes floats of them that the library turns back into bytes.
+=============
+*/
+#define MAXALIASARRAY	2048	// more than MAXALIASVERTS, some are there twice; for others GL_DrawAliasFrame
+
+static void GL_DrawAliasFrame_Arrays (const aliashdr_t *paliashdr, const trivertx_t *verts)
+{
+	static int	xyz[MAXALIASARRAY][3];	// floats
+	static int	rgba[MAXALIASARRAY];
+	const int	*bytefloat = (const int *)r_bytefloat;
+	const int	*vertcolor = (const int *)r_aliasvertcolor;
+	const int	*order = (const int *)((const byte *)paliashdr + paliashdr->arrayverts);
+	const float	*texcoords = (const float *)((const byte *)paliashdr + paliashdr->arraytexcoords);
+	const qboolean	domtex = mtexenabled;
+	int		*pos = xyz[0], *color = rgba, count;
+
+	for (count = paliashdr->numarrayverts ; count ; count--)
+	{
+		const trivertx_t *v = verts + *order++;
+
+		*pos++ = bytefloat[v->v[0]];
+		*pos++ = bytefloat[v->v[1]];
+		*pos++ = bytefloat[v->v[2]];
+		*color++ = vertcolor[v->lightnormalindex];
+	}
+
+	glVertexPointer (3, GL_FLOAT, 0, xyz);
+	glEnableClientState (GL_VERTEX_ARRAY);
+	glColorPointer (4, GL_UNSIGNED_BYTE, 0, rgba);
+	glEnableClientState (GL_COLOR_ARRAY);
+	if (domtex)
+	{
+		glClientActiveTextureARB (TEXTURE1);
+		glTexCoordPointer (2, GL_FLOAT, 0, texcoords);
+		glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+		glClientActiveTextureARB (TEXTURE0);
+	}
+	glTexCoordPointer (2, GL_FLOAT, 0, texcoords);
+	glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+
+	glDrawRangeElements (GL_TRIANGLES, 0, paliashdr->numarrayverts - 1, paliashdr->numindexes,
+		GL_UNSIGNED_INT, (const byte *)paliashdr + paliashdr->indexes);
+
+	glDisableClientState (GL_TEXTURE_COORD_ARRAY);
+	if (domtex)
+	{
+		glClientActiveTextureARB (TEXTURE1);
+		glDisableClientState (GL_TEXTURE_COORD_ARRAY);
+		glClientActiveTextureARB (TEXTURE0);
+	}
+	glDisableClientState (GL_COLOR_ARRAY);
+	glDisableClientState (GL_VERTEX_ARRAY);
+
+	// the current colour as it was left before: that of the last vertex
+	glColor3ubv (r_aliasvertcolor[verts[paliashdr->poseverts - 1].lightnormalindex]);
+}
+
+/*
+=============
 GL_DrawAliasFrame
 =============
 */
@@ -172,6 +237,14 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, int posenum)
 	verts = (trivertx_t *)((byte *)paliashdr + paliashdr->posedata);
 	verts += posenum * paliashdr->poseverts;
 	commands = (int *)((byte *)paliashdr + paliashdr->commands);
+
+	//NOVA
+	if (lightmode == ALIASLIGHT_LIT && paliashdr->numarrayverts <= MAXALIASARRAY)
+	{
+		GL_DrawAliasFrame_Arrays (paliashdr, verts);
+		rs_aliaspasses += paliashdr->numtris; //johnfitz
+		return;
+	}
 
 	while (1)
 	{
@@ -357,6 +430,7 @@ void R_SetupAliasLighting (entity_t	*e)
 			r_aliasvertcolor[i][0] = (byte) CLAMP(0, r, 255);
 			r_aliasvertcolor[i][1] = (byte) CLAMP(0, g, 255);
 			r_aliasvertcolor[i][2] = (byte) CLAMP(0, b, 255);
+			r_aliasvertcolor[i][3] = 255;
 		}
 	}
 }

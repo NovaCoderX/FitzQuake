@@ -317,6 +317,12 @@ typedef struct {
 	int					poseverts;
 	int					posedata;	// numposes*poseverts trivert_t
 	int					commands;	// gl command list with embedded s/t
+	//NOVA -- the same triangles for glDrawRangeElements, see GL_MakeAliasModelArrays
+	int					numarrayverts;
+	int					arrayverts;	// numarrayverts ints: which of a pose's vertexes
+	int					arraytexcoords;	// numarrayverts * 2 floats
+	int					numindexes;
+	int					indexes;	// numindexes unsigned ints
 	struct gltexture_s	*gltextures[MAX_SKINS][4]; //johnfitz
 	struct gltexture_s	*fbtextures[MAX_SKINS][4]; //johnfitz
 	int					texels[MAX_SKINS];	// only for player skins

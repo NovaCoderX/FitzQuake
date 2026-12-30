@@ -1079,9 +1079,12 @@ void R_UploadLightmap(int lmap)
 
 	lightmap_modified[lmap] = false;
 
+	//NOVA -- the changed rectangle, not whole rows of the block
 	theRect = &lightmap_rectchange[lmap];
-	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, theRect->t, BLOCK_WIDTH, theRect->h, gl_lightmap_format,
-		  GL_UNSIGNED_BYTE, lightmaps+(lmap* BLOCK_HEIGHT + theRect->t) *BLOCK_WIDTH*lightmap_bytes);
+	glPixelStorei (GL_UNPACK_ROW_LENGTH, BLOCK_WIDTH);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, theRect->l, theRect->t, theRect->w, theRect->h, gl_lightmap_format,
+		  GL_UNSIGNED_BYTE, lightmaps+((lmap* BLOCK_HEIGHT + theRect->t) *BLOCK_WIDTH + theRect->l)*lightmap_bytes);
+	glPixelStorei (GL_UNPACK_ROW_LENGTH, 0);
 	theRect->l = BLOCK_WIDTH;
 	theRect->t = BLOCK_HEIGHT;
 	theRect->h = 0;

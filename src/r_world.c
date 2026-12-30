@@ -27,6 +27,7 @@ extern cvar_t gl_fullbrights, gl_overbright, r_oldwater, r_oldskyleaf; //johnfit
 
 #define	MAX_LIGHTMAPS	64
 extern gltexture_t *lightmap_textures[MAX_LIGHTMAPS];
+extern qboolean lightmap_modified[MAX_LIGHTMAPS]; //NOVA
 extern glpoly_t	*lightmap_polys[MAX_LIGHTMAPS];
 
 byte *SV_FatPVS (vec3_t org, model_t *worldmodel);
@@ -378,17 +379,120 @@ void R_DrawTextureChains_Glow (void)
 }
 
 /*
+=============================================================
+
+	POLYGON BATCHES -- NOVA
+
+Surfaces that share their textures are drawn with one glDrawRangeElements
+instead of three calls for each vertex.  The triangles are the ones OpenGL cuts
+GL_POLYGONs into, their corners in the same order, so the pixels are the same.
+Batches are small enough for the vertexes to stay in the caches.
+
+=============================================================
+*/
+#define MAX_BATCH_VERTS		256
+#define MAX_BATCH_INDEXES	(MAX_BATCH_VERTS * 3)
+
+static float		batchverts[MAX_BATCH_VERTS][VERTEXSIZE];	// as in glpoly_t: xyz s1t1 s2t2
+static unsigned int	batchindexes[MAX_BATCH_INDEXES];
+static int			numbatchverts, numbatchindexes;
+
+static void R_BeginPolyBatches (void)
+{
+	const int stride = VERTEXSIZE * sizeof(float);
+
+	glVertexPointer (3, GL_FLOAT, stride, batchverts[0]);
+	glEnableClientState (GL_VERTEX_ARRAY);
+	glClientActiveTextureARB (TEXTURE1);
+	glTexCoordPointer (2, GL_FLOAT, stride, batchverts[0] + 5);
+	glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+	glClientActiveTextureARB (TEXTURE0);
+	glTexCoordPointer (2, GL_FLOAT, stride, batchverts[0] + 3);
+	glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+	numbatchverts = numbatchindexes = 0;
+}
+
+static void R_FlushPolyBatch (void)
+{
+	if (numbatchverts)
+		glDrawRangeElements (GL_TRIANGLES, 0, numbatchverts - 1, numbatchindexes, GL_UNSIGNED_INT, batchindexes);
+	numbatchverts = numbatchindexes = 0;
+}
+
+static void R_EndPolyBatches (void)
+{
+	glDisableClientState (GL_TEXTURE_COORD_ARRAY);
+	glClientActiveTextureARB (TEXTURE1);
+	glDisableClientState (GL_TEXTURE_COORD_ARRAY);
+	glClientActiveTextureARB (TEXTURE0);
+	glDisableClientState (GL_VERTEX_ARRAY);
+}
+
+static void R_BatchPoly (const glpoly_t *p)
+{
+	const int		*src;
+	int				*dest;
+	unsigned int	*index;
+	int				i, first;
+
+	if (numbatchverts + p->numverts > MAX_BATCH_VERTS)
+	{
+		R_FlushPolyBatch ();
+		if (p->numverts > MAX_BATCH_VERTS) // no map has these
+		{
+			const float *v = p->verts[0];
+
+			glBegin (GL_POLYGON);
+			for (i=p->numverts ; i ; i--, v += VERTEXSIZE)
+			{
+				GL_MTexCoord2fFunc (TEXTURE0, v[3], v[4]);
+				GL_MTexCoord2fFunc (TEXTURE1, v[5], v[6]);
+				glVertex3fv (v);
+			}
+			glEnd ();
+			return;
+		}
+	}
+
+	first = numbatchverts;
+	src = (const int *)p->verts[0];
+	dest = (int *)batchverts[first];
+	for (i=p->numverts ; i ; i--, src += VERTEXSIZE, dest += VERTEXSIZE)
+	{
+		dest[0] = src[0];
+		dest[1] = src[1];
+		dest[2] = src[2];
+		dest[3] = src[3];
+		dest[4] = src[4];
+		dest[5] = src[5];
+		dest[6] = src[6];
+	}
+
+	index = batchindexes + numbatchindexes;
+	for (i=2 ; i<p->numverts ; i++)
+	{
+		*index++ = first + i - 1;
+		*index++ = first + i;
+		*index++ = first;
+	}
+	numbatchindexes = index - batchindexes;
+	numbatchverts += p->numverts;
+}
+
+/*
 ================
 R_DrawTextureChains_Multitexture -- johnfitz
 ================
 */
 void R_DrawTextureChains_Multitexture (void)
 {
-	int			i, j;
+	int			i;
 	msurface_t	*s;
 	texture_t	*t;
-	float		*v;
 	qboolean	bound;
+	int			lightmap; //NOVA -- of the batch
+
+	R_BeginPolyBatches ();
 
 	for (i=0 ; i<cl.worldmodel->numtextures ; i++)
 	{
@@ -398,6 +502,7 @@ void R_DrawTextureChains_Multitexture (void)
 			continue;
 
 		bound = false;
+		lightmap = -1;
 		for (s = t->texturechain; s; s = s->texturechain)
 			if (!s->culled)
 			{
@@ -407,22 +512,26 @@ void R_DrawTextureChains_Multitexture (void)
 					GL_EnableMultitexture(); // selects TEXTURE1
 					bound = true;
 				}
-				R_RenderDynamicLightmaps (s);
-				GL_Bind (lightmap_textures[s->lightmaptexturenum]);
-				R_UploadLightmap(s->lightmaptexturenum);
-				glBegin(GL_POLYGON);
-				v = s->polys->verts[0];
-				for (j=0 ; j<s->polys->numverts ; j++, v+= VERTEXSIZE)
+				if (s->lightmaptexturenum != lightmap)
 				{
-					GL_MTexCoord2fFunc (TEXTURE0, v[3], v[4]);
-					GL_MTexCoord2fFunc (TEXTURE1, v[5], v[6]);
-					glVertex3fv (v);
+					R_FlushPolyBatch ();
+					lightmap = s->lightmaptexturenum;
+					GL_Bind (lightmap_textures[lightmap]);
 				}
-				glEnd ();
+				R_RenderDynamicLightmaps (s);
+				if (lightmap_modified[lightmap])
+				{
+					R_FlushPolyBatch ();
+					R_UploadLightmap (lightmap);
+				}
+				R_BatchPoly (s->polys);
 				rs_brushpasses++;
 			}
+		R_FlushPolyBatch ();
 		GL_DisableMultitexture(); // selects TEXTURE0
 	}
+
+	R_EndPolyBatches ();
 }
 
 /*
