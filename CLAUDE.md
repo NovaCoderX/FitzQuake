@@ -16,15 +16,15 @@ The three repositories belong together:
 
 The owner cross-compiles with gcc 13 from Eclipse CDT. There is no Makefile.
 The compiler flags are the ones listed in NovaMesa's `CLAUDE.md`
-(`-O2 -DNDEBUG -m68060 -noixemul -fno-strict-aliasing ...`). **That is a
-software float build** (the Amiga gcc leaves the FPU off for `-m68060`) and
-stays one, the owner's decision: every float operation is a function call.
+(`-O2 -DNDEBUG -m68060 -mhard-float -noixemul -fno-strict-aliasing ...`, and
+`-noixemul -m68060 -mhard-float` for the linker). **An FPU build since the end of
+December 2026**, the owner's decision: NovaMesa no longer supports anything else,
+and everything linked has to be built the same way, SDL and SDL_mixer included.
+NovaMesa's "Building for the FPU" says how to check that.
 
 The owner's PiStorm ran FitzQuake at about 10 fps at 320x240 in December 2026,
-where the model below said 28 to 44: it had modelled FPU code. NovaMesa's
-eighth to tenth rounds dealt with the float calls. **Only trust the model with
-`SOFTFLOAT=1`** (see the harness, below); the instruction counts in this file
-are x86 or FPU code and say nothing about float work.
+as a software float build and before all of that. Nothing since has been timed on
+it: `timedemo demo1` there is what is missing.
 
 ## Ground rules
 
@@ -200,6 +200,10 @@ A sky pixel currently costs about 2.6 times what a world pixel costs.
 
 ## Conclusions
 
+(From before NovaMesa's sixth round, in x86 instructions, which say little about
+calls and branches; "GL calls, and the engine itself", below, has what the model
+of the PiStorm found later.)
+
 1. **There is no silly performance bug in FitzQuake.** Its own code is 1% of a
    frame. Culling, chain building, alias setup, lightmap updates: each is under
    0.5%. Rewriting any of it will not show up in the frame rate.
@@ -280,6 +284,13 @@ Bug fixes:
 8. `gl_affinemodels 1` used to leave the hint at `GL_NICEST` while the rest of
    the port used `GL_FASTEST`. Fixed by change 3 below; no code change in
    `r_alias.c`.
+9. **`COM_FileBase` read in front of its string and could overflow a buffer**
+   (`common.c`, an old id bug). For a name without a path, such as `progs.dat`,
+   it went back until it met a `/` or a 0. The m68k-linux linker stores that
+   string as the tail of "PR_LoadProgs: couldn't load progs.dat", so starting any
+   map crashed the 68k test build; demos do not get there. The Amiga's linker
+   does not merge strings like that, but what is in front of one is luck there
+   too.
 
 Not changed: `-sndspeed` still writes `sndspeed.value` directly. Going
 through `Cvar_Set` would save a command-line override into `config.cfg`.
@@ -331,31 +342,54 @@ Still open, noticed while doing this:
 - **SDL-NovaMesa**, `src/audio/SDL_audio.c:71`: `if (!audio->opened)` treats
   `AHI_OpenAudio`'s failure value of -1 as success.
 - **SDL-NovaMesa**, `src/timer/amigaos/SDL_systimer.c:117`: `SDL_GetTicks()` is
-  `clock()`. **Worth checking on the real toolchain:** if libnix implements
-  `clock()` with `DateStamp()`, its resolution is one tick, 20 ms.
-  `Sys_FloatTime` feeds `host_frametime` from it, so at 25-50 fps frame times
-  would alternate between 20 and 40 ms and motion would judder even at a
-  steady frame rate. Print a few hundred consecutive `SDL_GetTicks()` values
-  to find out. If so, use `timer.device` (`ReadEClock` or `GetSysTime`), which
-  SDL already has open.
+  libnix's `clock()`. That reads `timer.device`'s EClock and is good to the
+  millisecond, but takes a difference without the borrow, so it jumps 101 minutes
+  ahead at some time within the first 101 minutes, and back later. Found in
+  DOSBox, whose `CLAUDE.md` has the details and a clock of its own
+  (`src/misc/amiga_clock.cpp`); not looked into for FitzQuake.
 
-## Software float: what the engine itself costs
+## GL calls, and the engine itself (December 2026)
 
-With NovaMesa's float work gone (its tenth round), FitzQuake makes over half of
-the 48,000 float calls left in a frame, about 2 to 3 ms of 38 in the model.
-Done, both exact (`r_alias.c`): model vertices go through a table of 256
-floats instead of 10,000 conversions a frame, and white light is worked out
-for one channel instead of three.
+With NovaMesa's eleventh round in, the engine's own functions were 0.5 to 1.9 ms
+of a modelled frame of 11 to 21 ms, but what it made NovaMesa do for each
+vertex was as much again. Nothing of this changes how anything looks: compared
+frame by frame over demo1 to 3 (3047 frames), seven other settings and four maps
+with the game running, only 5 frames of demo2 differ, by 1 to 5 pixels on a
+model. Those come from Mesa cutting a long strip in two where its buffer of 216
+vertices was full; with a larger buffer the old code draws what the new one does.
 
-Left: `R_CullBox` 12,300 calls a frame (it is called per surface, by
-`R_CullSurfaces`), `RecursiveLightPoint` 6,600, `R_SetupAliasLighting` 4,000.
+- **Models are drawn with one `glDrawRangeElements`** (`GL_DrawAliasFrame_Arrays`,
+  `r_alias.c`) instead of three or four calls per vertex. The triangles are the
+  same, in the same order (`GL_MakeAliasModelArrays`, `gl_mesh.c`, at load time);
+  a vertex that is in several strips is transformed once, and colours stay bytes
+  where `glColor3ubv` makes floats of them that the library turns back. The
+  command list is still there for `r_drawflat`, `r_lightmap`, shadows and
+  `r_showtris`.
+- **World surfaces in batches** of up to 256 vertices per texture and lightmap
+  (`R_BatchPoly`, `r_world.c`). A changed lightmap ends a batch, so each surface
+  still sees the lightmap as it was.
+- **`R_UploadLightmap`** uploads the changed rectangle, not whole rows.
+- `R_CullBox` without a switch, and after `R_BackFaceCull`; lightmaps under white
+  dynamic lights without floats (`R_AddDynamicLights`); clamps without branches.
 
-**What AmiQuake's speed-ups are worth here.** Most are in its own software
-renderer, which NovaMesa stands in for. Its test for whether a dynamic light
-reaches a surface is in FitzQuake's `R_MarkLights` already. "Rebuild only what
-changed" could apply to `R_UploadLightmap`, which uploads the whole width of a
-lightmap block though the changed rectangle is known: about 2% of a frame while
-lights move. `cl_enemy_dlights` (no light from monsters' shots) would save more
+Modelled, ms a frame, in brackets with a dear FPU (see NovaMesa's
+`test/emu68model/README.md`):
+
+| | before NovaMesa's 11th round | after it | and this |
+|---|---|---|---|
+| demo1, frames 60 to 62 (models close by, status bar) | 26.1 (27.6) | 18.1 (22.6) | **15.1 (19.2)** |
+| demo1, frames 300 to 305 | 15.3 (15.6) | 11.0 (13.2) | **10.7 (12.8)** |
+| demo3, frames 300 to 305 (moving lights) | 28.1 (29.6) | 20.6 (25.3) | **18.1 (22.5)** |
+| all of demo1 | 19.0 (19.9) | 13.7 (16.6) | **12.4 (15.2)** |
+
+Left: brush entities (doors, lifts) still set their texture state anew for every
+surface (`R_DrawSequentialPoly`); the fullbright pass draws surface by surface.
+Both are small in the demos.
+
+Vertex arrays are switched on only around those calls. After a model the current
+colour is set to that of its last vertex, as the calls per vertex left it.
+
+`cl_enemy_dlights` as in AmiQuake (no light from monsters' shots) would save more
 in a fight but changes the look; the owner's call.
 
 ## Settings that trade appearance for speed
@@ -420,12 +454,11 @@ hundred small quads a frame; `r_sky_quality` controls how many.
   most 10% of the frame, and it would bind a texture and a lightmap per
   surface instead of per chain. The existing whole-span reject already gets
   most of what there is.
-- **Batching dynamic lightmap uploads.** `R_UploadLightmap` is 0.36%.
 - **Removing the no-op blend on fullbright-mask alias models**
   (`r_alias.c`, cases 1 and 5). 0.13%.
 - **`-nomtex`.** The two-pass world is 12% slower than multitexture.
-- **Anything in the vertex path or engine logic.** `R_MarkSurfaces`,
-  `R_CullSurfaces`, `R_SetupAliasLighting`, `GL_DrawAliasFrame`: 0.1-0.3% each.
+- **More of the engine logic.** `R_MarkSurfaces`, `R_CullSurfaces`,
+  `R_SetupAliasLighting` and the like: about 0.1 ms each in the model.
 
 Already done by the owner (marked `NOVA`), all sound: sin/cos tables and a
 single matrix per entity (`R_EntityMatrix`), per-model vertex colour table for
@@ -508,15 +541,6 @@ by the Amiga build.
   on the command line works too since bug fix 1.)
 - It is a little-endian x86 build. It says nothing about big-endian
   correctness; NovaMesa's own m68k/qemu benchmark covers that for the library.
-- **Software float build, what the owner runs** (needs the m68k cross compiler):
-
-      SOFTFLOAT=1 TAG=soft ./build.sh
-      MODEL=1 BIN=out/fq_soft MODELFROM=60 QUITFRAMES=63 ./run.sh "timedemo demo1"
-
-  `softfloat/` has the float routines an Amiga program links, and wrappers for
-  glibc's hard float maths functions. `SOFTFLOAT=libnix` leaves out NovaMesa's
-  `softfloat.c`, which is how builds were before it. It draws what the FPU build
-  draws. NovaMesa's `test/emu68model/callers.py` lists who calls the routines.
 - **68k build under the Emu68 model.** With the m68k cross compiler
   (`gcc-13-m68k-linux-gnu`; see NovaMesa's `test/emu68model/README.md` for
   installing it next to `gcc-multilib`):
@@ -530,7 +554,7 @@ by the Amiga build.
   float work and the costliest functions; `PCHIST=file` plus NovaMesa's
   `test/emu68model/pclines.py out/fq_m060 file` breaks it down by source
   line. Frames come out byte for byte as under `qemu-m68k`, so `FRAMEHASH`
-  and `DUMPEVERY` work as usual. Modelled whole demo1 at 320x240: 32.6 ms a frame before NovaMesa's sixth
-  round, 26.1 ms after (with `FRAMEHASH` on, which adds about 0.25 ms). The
-  model has no caches or memory timing, so treat those as a ranking, not a
+  and `DUMPEVERY` work as usual. Whole demos and maps (`"map e1m5\n+lookup"`) run
+  too, the latter since bug fix 9. The model has no caches or memory timing, so
+  treat its times as a ranking, not a
   frame rate, until a PiStorm `timedemo` confirms them.

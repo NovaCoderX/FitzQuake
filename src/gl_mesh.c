@@ -290,6 +290,86 @@ void BuildTris (void)
 
 /*
 ================
+GL_MakeAliasModelArrays -- NOVA
+
+The command list as one list of triangles, in the same order and with their
+corners in the same order as OpenGL takes them out of the strips and fans, so
+they come out as the same pixels.  A vertex that is in several strips, or
+several times in one, is in the arrays once.
+================
+*/
+static void GL_MakeAliasModelArrays (aliashdr_t *hdr)
+{
+	static int	arrayvert[8192];	// for each vertex of the command list, which one in the arrays
+	static int	seen[MAXALIASVERTS][2];	// where a model's vertex is in the arrays, + 1; there are
+						// two of those on the seam, with different texcoords
+	int		*cmds, *order, count, numcmdverts, i, j, k, numindexes;
+	unsigned int	*index;
+	float		*tex;
+
+	cmds = (int *)((byte *)hdr + hdr->commands);
+	order = Hunk_Alloc (hdr->poseverts * sizeof(int));
+	hdr->arrayverts = (byte *)order - (byte *)hdr;
+	tex = Hunk_Alloc (hdr->poseverts * 2 * sizeof(float));
+	hdr->arraytexcoords = (byte *)tex - (byte *)hdr;
+
+	memset (seen, 0, sizeof(seen));
+	hdr->numarrayverts = numcmdverts = numindexes = 0;
+	while ((count = *cmds++) != 0)
+	{
+		if (count < 0)
+			count = -count;
+		numindexes += (count - 2) * 3;
+		for ( ; count ; count--, cmds += 2, numcmdverts++)
+		{
+			const float *st = (float *)cmds;
+
+			k = vertexorder[numcmdverts];
+			for (j=0 ; j<2 ; j++)
+			{
+				i = seen[k][j] - 1;
+				if (i < 0 || (tex[i*2] == st[0] && tex[i*2+1] == st[1]))
+					break;
+			}
+			if (j == 2 || i < 0)
+			{
+				i = hdr->numarrayverts++;
+				if (j < 2)
+					seen[k][j] = i + 1;
+				order[i] = numcmdverts;
+				tex[i*2] = st[0];
+				tex[i*2+1] = st[1];
+			}
+			arrayvert[numcmdverts] = i;
+		}
+	}
+
+	index = Hunk_Alloc (numindexes * sizeof(*index));
+	hdr->indexes = (byte *)index - (byte *)hdr;
+	hdr->numindexes = numindexes;
+	cmds = (int *)((byte *)hdr + hdr->commands);
+	i = 0;
+	while ((count = *cmds++) != 0)
+	{
+		const qboolean fan = (count < 0);
+
+		if (fan)
+			count = -count;
+		for (j=2 ; j<count ; j++)
+		{
+			*index++ = arrayvert[i + (fan ? 0 : j - 2 + (j & 1))];
+			*index++ = arrayvert[i + (fan ? j - 1 : j - 1 - (j & 1))];
+			*index++ = arrayvert[i + j];
+		}
+		i += count;
+		cmds += count * 2;
+	}
+
+	Con_DPrintf ("%3i vertexes in arrays\n", hdr->numarrayverts);
+}
+
+/*
+================
 GL_MakeAliasModelDisplayLists
 ================
 */
@@ -408,5 +488,7 @@ void GL_MakeAliasModelDisplayLists (model_t *m, aliashdr_t *hdr)
 	for (i=0 ; i<paliashdr->numposes ; i++)
 		for (j=0 ; j<numorder ; j++)
 			*verts++ = poseverts[i][vertexorder[j]];
+
+	GL_MakeAliasModelArrays (paliashdr); //NOVA
 }
 
