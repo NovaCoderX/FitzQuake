@@ -17,14 +17,20 @@ The three repositories belong together:
 The owner cross-compiles with gcc 13 from Eclipse CDT. There is no Makefile.
 The compiler flags are the ones listed in NovaMesa's `CLAUDE.md`
 (`-O2 -DNDEBUG -m68060 -noixemul -fno-strict-aliasing ...`). **That is a
-software float build** (the Amiga gcc leaves the FPU off for `-m68060`) and
-stays one, the owner's decision: every float operation is a function call.
+software float build**: the Amiga gcc leaves the FPU off for `-m68060`, so every
+float operation is a function call. Since 30 December 2026 the owner is also
+going for FPU builds, `-mhard-float`. Read "Software float or FPU" in NovaMesa's
+`CLAUDE.md` before changing any flags: compiler, linker and every static library
+have to agree, or maths functions silently return garbage. The Vorbis libraries
+the owner links are FPU builds already, so with music FitzQuake needs an FPU
+either way.
 
 The owner's PiStorm ran FitzQuake at about 10 fps at 320x240 in December 2026,
 where the model below said 28 to 44: it had modelled FPU code. NovaMesa's
-eighth to tenth rounds dealt with the float calls. **Only trust the model with
-`SOFTFLOAT=1`** (see the harness, below); the instruction counts in this file
-are x86 or FPU code and say nothing about float work.
+eighth to tenth rounds dealt with the float calls. **Model the kind of build
+you mean** (see the harness, below): `SOFTFLOAT=1` for the flags above, plain
+m68k-linux gcc for `-mhard-float`. The instruction counts in this file are x86
+or FPU code and say nothing about float work in a software float build.
 
 ## Ground rules
 
@@ -341,6 +347,9 @@ Still open, noticed while doing this:
 
 ## Software float: what the engine itself costs
 
+(Software float builds only. Built for the FPU a frame of demo1 is 15.3 ms where
+this build takes 17.9, frames 60 to 62 26.0 against 35.7, all modelled.)
+
 With NovaMesa's float work gone (its tenth round), FitzQuake makes over half of
 the 48,000 float calls left in a frame, about 2 to 3 ms of 38 in the model.
 Done, both exact (`r_alias.c`): model vertices go through a table of 256
@@ -508,7 +517,9 @@ by the Amiga build.
   on the command line works too since bug fix 1.)
 - It is a little-endian x86 build. It says nothing about big-endian
   correctness; NovaMesa's own m68k/qemu benchmark covers that for the library.
-- **Software float build, what the owner runs** (needs the m68k cross compiler):
+- **Software float build, what the owner has released so far** (needs the m68k
+  cross compiler; NovaMesa's `test/hostbench/setup.sh` installs that, the model
+  and the shareware data):
 
       SOFTFLOAT=1 TAG=soft ./build.sh
       MODEL=1 BIN=out/fq_soft MODELFROM=60 QUITFRAMES=63 ./run.sh "timedemo demo1"
@@ -517,7 +528,7 @@ by the Amiga build.
   glibc's hard float maths functions. `SOFTFLOAT=libnix` leaves out NovaMesa's
   `softfloat.c`, which is how builds were before it. It draws what the FPU build
   draws. NovaMesa's `test/emu68model/callers.py` lists who calls the routines.
-- **68k build under the Emu68 model.** With the m68k cross compiler
+- **68k build under the Emu68 model**, which is a `-mhard-float` build. With the m68k cross compiler
   (`gcc-13-m68k-linux-gnu`; see NovaMesa's `test/emu68model/README.md` for
   installing it next to `gcc-multilib`):
 
